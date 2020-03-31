@@ -1,0 +1,4 @@
+roles:
+  reader: [read]
+  editor: [read, write]
+  admin: [read, write, manage]
