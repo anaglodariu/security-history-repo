@@ -62,6 +62,18 @@ jobs:
             --report reports/audit.json || result=$?
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
 
+      - name: Show audit report in run summary
+        if: always()
+        run: |
+          report=detector/reports/audit.md
+          if [[ ! -s "$report" ]]; then
+            printf '# Security audit\n\nNo report was generated. See the failed step for details.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif (( $(wc -c < "$report") > 1048576 )); then
+            printf '# Security audit\n\nThe report exceeds GitHub’s summary size limit. Download the security-audit-reports artifact to view it.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
