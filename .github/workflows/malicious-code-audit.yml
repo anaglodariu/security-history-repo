@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: anaglodariu/malicious-code-detector
-          ref: e0225f57d5b026633ca6b3c8ca04191a177ddce3
+          ref: b6cd78202c0b946b53a4afd7a772600790b2d611
           token: ${{ secrets.DETECTOR_CHECKOUT_TOKEN || github.token }}
           path: detector
           persist-credentials: false
@@ -61,6 +61,18 @@ jobs:
             --head "$HEAD_SHA" \
             --report reports/audit.json || result=$?
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+
+      - name: Show audit report in run summary
+        if: always()
+        run: |
+          report=detector/reports/audit.md
+          if [[ ! -s "$report" ]]; then
+            printf '# Security audit\n\nNo report was generated. See the failed step for details.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif (( $(wc -c < "$report") > 1048576 )); then
+            printf '# Security audit\n\nThe report exceeds GitHub’s summary size limit. Download the security-audit-reports artifact to view it.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload reports
         if: always()
