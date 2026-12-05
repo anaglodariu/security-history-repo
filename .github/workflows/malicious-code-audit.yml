@@ -1,0 +1,109 @@
+name: Malicious Code Audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  security-audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code to analyze
+        uses: actions/checkout@v4
+        with:
+          path: target
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout detector
+        uses: actions/checkout@v4
+        with:
+          repository: anaglodariu/malicious-code-detector
+          ref: e0225f57d5b026633ca6b3c8ca04191a177ddce3
+          token: ${{ secrets.DETECTOR_CHECKOUT_TOKEN || github.token }}
+          path: detector
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install detector
+        working-directory: detector
+        run: |
+          cmake -S . -B build
+          cmake --build build --target setup
+          printf '%s\n' "$PWD/.venv/bin" "$PWD/.tools/bin" >> "$GITHUB_PATH"
+
+      - name: Verify scanner installation
+        working-directory: detector
+        run: cmake --build build --target doctor
+
+      - name: Analyze pull request
+        id: scan
+        working-directory: detector
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          result=0
+          .venv/bin/python -m app.main \
+            --repo ../target \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --report reports/audit.json || result=$?
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-audit-reports
+          path: |
+            detector/reports/audit.json
+            detector/reports/audit.md
+          if-no-files-found: warn
+
+      - name: Enforce security decision
+        env:
+          SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit_code }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          path = Path("detector/reports/audit.json")
+          if not path.is_file():
+              sys.exit("Audit failed: JSON report missing. Check the analysis step for details.")
+
+          try:
+              report = json.loads(path.read_text(encoding="utf-8"))
+              risk = report["risk"]
+              decision = risk["decision"]
+              incomplete = risk["incomplete"]
+          except (ValueError, KeyError, TypeError) as exc:
+              sys.exit(f"Operational failure: invalid audit report ({exc})")
+
+          if not isinstance(incomplete, bool):
+              sys.exit("Operational failure: invalid incomplete flag")
+          if incomplete or decision == "incomplete":
+              sys.exit("Operational failure: incomplete scan")
+
+          exit_code = os.environ["SCAN_EXIT_CODE"]
+          if decision == "pass" and exit_code == "0":
+              print("PASS: security audit passed")
+          elif decision in ("block", "review_required") and exit_code == "1":
+              sys.exit(f"Security decision: {decision}")
+          else:
+              sys.exit(f"Operational failure: unexpected decision {decision!r} or exit code {exit_code!r}")
+          PY
